@@ -6,6 +6,7 @@ final class AppSettings: @unchecked Sendable {
     private enum Keys {
         static let language = "appLanguage"
         static let muteScreenshotSound = "muteScreenshotSound"
+        static let screenshotMarkupEnabled = "screenshotMarkupEnabled"
         static let videoAudioMode = "videoAudioMode"
         static let separateMicrophoneTrack = "separateMicrophoneTrack"
         static let videoFileFormat = "videoFileFormat"
@@ -28,6 +29,7 @@ final class AppSettings: @unchecked Sendable {
 
     private(set) var language: AppLanguage
     private(set) var muteScreenshotSound: Bool
+    private(set) var screenshotMarkupEnabled: Bool
     private(set) var videoAudioMode: AudioCaptureMode
     private(set) var separateMicrophoneTrack: Bool
     private(set) var videoFileFormat: VideoFileFormat
@@ -63,6 +65,7 @@ final class AppSettings: @unchecked Sendable {
         }
 
         muteScreenshotSound = defaults.object(forKey: Keys.muteScreenshotSound) as? Bool ?? false
+        screenshotMarkupEnabled = defaults.object(forKey: Keys.screenshotMarkupEnabled) as? Bool ?? true
 
         if let raw = defaults.string(forKey: Keys.videoAudioMode),
            let parsed = AudioCaptureMode(rawValue: raw) {
@@ -210,6 +213,11 @@ final class AppSettings: @unchecked Sendable {
     func setMuteScreenshotSound(_ value: Bool) {
         muteScreenshotSound = value
         defaults.set(value, forKey: Keys.muteScreenshotSound)
+    }
+
+    func setScreenshotMarkupEnabled(_ enabled: Bool) {
+        screenshotMarkupEnabled = enabled
+        defaults.set(enabled, forKey: Keys.screenshotMarkupEnabled)
     }
 
     func setVideoAudioMode(_ mode: AudioCaptureMode) {

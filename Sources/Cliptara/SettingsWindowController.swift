@@ -33,6 +33,7 @@ final class SettingsWindowController: NSWindowController {
     var onScreenshotActionChanged: ((ScreenshotAction) -> Void)?
     var onScreenshotFormatChanged: ((ScreenshotFileFormat) -> Void)?
     var onMuteScreenshotSoundChanged: ((Bool) -> Void)?
+    var onScreenshotMarkupChanged: ((Bool) -> Void)?
     var onLaunchAtLoginChanged: ((Bool) -> Void)?
     var onVideoFileFormatChanged: ((VideoFileFormat) -> Void)?
     var onVideoCodecChanged: ((VideoCodecOption) -> Void)?
@@ -89,6 +90,7 @@ final class SettingsWindowController: NSWindowController {
     private let screenshotActionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let screenshotFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let muteSoundSwitch = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let screenshotMarkupCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let launchAtLoginSwitch = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let videoFileFormatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let videoCodecPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -169,6 +171,7 @@ final class SettingsWindowController: NSWindowController {
         videoPauseResumeField.hotkey = settings.hotkeys.videoPauseResume
 
         muteSoundSwitch.state = settings.muteScreenshotSound ? .on : .off
+        screenshotMarkupCheckbox.state = settings.screenshotMarkupEnabled ? .on : .off
         launchAtLoginSwitch.state = settings.launchAtLogin ? .on : .off
         videoShowCursorSwitch.state = settings.videoShowCursor ? .on : .off
         autoOpenVideoSwitch.state = settings.autoOpenRecordedVideo ? .on : .off
@@ -252,6 +255,7 @@ final class SettingsWindowController: NSWindowController {
         chooseVideosButton.title = Localizer.text("Выбрать", "Choose")
         launchAtLoginSwitch.title = Localizer.text("Автозапуск при входе", "Launch at login")
         muteSoundSwitch.title = Localizer.text("Выключить звук скриншота", "Mute screenshot sound")
+        screenshotMarkupCheckbox.title = Localizer.text("Включить постобработку", "Enable screenshot markup")
         videoShowCursorSwitch.title = Localizer.text("Показывать курсор", "Show cursor")
         autoOpenVideoSwitch.title = Localizer.text("Открывать видео после записи", "Open video after recording")
         githubLinkButton.title = "GitHub"
@@ -298,8 +302,8 @@ final class SettingsWindowController: NSWindowController {
         setLocalizedLabel("card.video.storage", to: Localizer.text("Хранение", "Storage"))
         setLocalizedLabel("about.creatorRole", to: Localizer.text("Создатель", "Creator"))
         setLocalizedLabel("about.description", to: Localizer.text(
-            "Спасибо за использование Cliptara. Поддержка помогает быстрее улучшать интерфейс, стабильность и добавлять новые функции.",
-            "Thank you for using Cliptara. Support helps improve the interface, stability, and new features faster."
+            "Спасибо за использование Cliptara.\nБесплатно навсегда!",
+            "Thank you for using Cliptara.\nFree forever!"
         ))
 
         rebuildLanguagePopupTitles()
@@ -487,7 +491,7 @@ final class SettingsWindowController: NSWindowController {
         videoStartStopField.widthAnchor.constraint(equalToConstant: controlsWidth).isActive = true
         videoPauseResumeField.widthAnchor.constraint(equalToConstant: controlsWidth).isActive = true
 
-        for checkbox in [muteSoundSwitch, launchAtLoginSwitch, videoShowCursorSwitch, autoOpenVideoSwitch] {
+        for checkbox in [muteSoundSwitch, screenshotMarkupCheckbox, launchAtLoginSwitch, videoShowCursorSwitch, autoOpenVideoSwitch] {
             checkbox.translatesAutoresizingMaskIntoConstraints = false
             checkbox.font = .systemFont(ofSize: 13, weight: .medium)
         }
@@ -519,10 +523,12 @@ final class SettingsWindowController: NSWindowController {
 
         let captureGrid = makeFormGrid(rows: [
             [screenshotActionLabel, screenshotActionPopup],
-            [screenshotFormatLabel, screenshotFormatPopup]
+            [screenshotFormatLabel, screenshotFormatPopup],
+            [muteSoundSwitch, screenshotMarkupCheckbox]
         ])
-        let captureContent = makeVerticalStack([captureGrid, muteSoundSwitch], spacing: 14)
-        let captureCard = makeCard(titleKey: "card.screenshots.capture", content: captureContent)
+        captureGrid.cell(atColumnIndex: 0, rowIndex: 2).xPlacement = .leading
+        captureGrid.cell(atColumnIndex: 1, rowIndex: 2).xPlacement = .leading
+        let captureCard = makeCard(titleKey: "card.screenshots.capture", content: captureGrid)
 
         let folderControl = makeFolderControl(
             pathField: screenshotsPathField,
@@ -601,7 +607,7 @@ final class SettingsWindowController: NSWindowController {
         )
         descriptionLabel.textColor = .secondaryLabelColor
         descriptionLabel.lineBreakMode = .byWordWrapping
-        descriptionLabel.maximumNumberOfLines = 3
+        descriptionLabel.maximumNumberOfLines = 0
         descriptionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         appVersionLabel.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -931,6 +937,9 @@ final class SettingsWindowController: NSWindowController {
         muteSoundSwitch.target = self
         muteSoundSwitch.action = #selector(muteSoundSwitchChanged)
 
+        screenshotMarkupCheckbox.target = self
+        screenshotMarkupCheckbox.action = #selector(screenshotMarkupChanged)
+
         launchAtLoginSwitch.target = self
         launchAtLoginSwitch.action = #selector(launchAtLoginSwitchChanged)
 
@@ -1083,6 +1092,10 @@ final class SettingsWindowController: NSWindowController {
     @objc
     private func muteSoundSwitchChanged() {
         onMuteScreenshotSoundChanged?(muteSoundSwitch.state == .on)
+    }
+
+    @objc private func screenshotMarkupChanged() {
+        onScreenshotMarkupChanged?(screenshotMarkupCheckbox.state == .on)
     }
 
     @objc

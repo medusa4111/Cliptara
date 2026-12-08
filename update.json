@@ -1,6 +1,6 @@
 {
-  "version": "1.6.1",
-  "build": "21",
-  "download_url": "https://github.com/medusa4111/Cliptara/releases/download/v1.6.1/Cliptara.dmg",
-  "release_notes": "Через пять минут после запуска Cliptara один раз проверяет обновления. Если доступна новая версия, в меню появляется зелёный пункт с её номером. / Cliptara checks for updates once, five minutes after launch. When an update is available, a green menu item shows its version."
+  "version": "1.7.0",
+  "build": "22",
+  "download_url": "https://github.com/medusa4111/Cliptara/releases/download/v1.7.0/Cliptara.dmg",
+  "release_notes": "Разметка снимков из миниатюры: стрелки, рамки, маркер, карандаш, номера и текст. Масштаб 100–1000%, перемещение с Ctrl. Постобработку можно отключить. / Annotate screenshots from the capture thumbnail with arrows, frames, a highlighter, a pencil, numbers, and text. Zoom to 1000%, pan with Ctrl, or turn markup off in Settings."
 }

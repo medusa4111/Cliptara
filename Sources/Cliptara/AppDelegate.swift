@@ -2,11 +2,14 @@ import AppKit
 import Foundation
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unchecked Sendable {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, @unchecked Sendable {
     private let settings = AppSettings.shared
     private let hotkeyManager = HotkeyManager()
     private let launchAtLoginManager = LaunchAtLoginManager()
     private let screenshotController = ScreenshotController()
+    private let screenshotThumbnail = ScreenshotThumbnail()
+    private var markupWindows: [ScreenshotMarkupWindow] = []
+    private var isCapturingScreenshot = false
     private let windowSelectionController = WindowSelectionController()
     private let flashController = ScreenFlashController.shared
     private let screenRecorder = ScreenRecorder()
@@ -175,6 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
 
         controller.onMuteScreenshotSoundChanged = { [weak self] value in
             self?.settings.setMuteScreenshotSound(value)
+        }
+
+        controller.onScreenshotMarkupChanged = { [weak self] enabled in
+            guard let self else { return }
+            settings.setScreenshotMarkupEnabled(enabled)
+            if !enabled { screenshotThumbnail.dismiss() }
         }
 
         controller.onLaunchAtLoginChanged = { [weak self] enabled in
@@ -352,68 +361,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
     }
 
     private func handleWindowScreenshot() async {
-        guard !windowSelectionController.isSelecting else {
-            return
-        }
-
-        hotkeyManager.setEnabled(false)
-        defer {
-            hotkeyManager.setEnabled(true)
-        }
-
-        do {
+        await takeScreenshot {
+            hotkeyManager.setEnabled(false)
+            defer { hotkeyManager.setEnabled(true) }
             guard let windowID = try await windowSelectionController.selectWindow() else {
-                return
+                return .cancelled
             }
 
-            _ = try await screenshotController.captureWindow(
+            return try await screenshotController.captureWindow(
                 windowID: windowID,
                 action: settings.screenshotAction,
                 format: settings.screenshotFileFormat,
                 muteSound: settings.muteScreenshotSound,
                 directory: settings.screenshotsDirectory
             )
-        } catch {
-            showErrorAlert(
-                title: Localizer.text("Ошибка скриншота", "Screenshot Error"),
-                message: error.localizedDescription
-            )
         }
     }
 
     private func handleAreaScreenshotHotkey() async {
-        try? await Task.sleep(nanoseconds: 180_000_000)
-
-        do {
-            _ = try await screenshotController.captureSelectedArea(
+        await takeScreenshot {
+            try await Task.sleep(for: .milliseconds(180))
+            return try await screenshotController.captureSelectedArea(
                 action: settings.screenshotAction,
                 format: settings.screenshotFileFormat,
                 muteSound: settings.muteScreenshotSound,
                 directory: settings.screenshotsDirectory
-            )
-        } catch {
-            showErrorAlert(
-                title: Localizer.text("Ошибка скриншота", "Screenshot Error"),
-                message: error.localizedDescription
             )
         }
     }
 
     private func handleFullScreenshotHotkey() async {
-        do {
-            _ = try await screenshotController.captureFullScreen(
+        await takeScreenshot(flash: true) {
+            try await screenshotController.captureFullScreen(
                 action: settings.screenshotAction,
                 format: settings.screenshotFileFormat,
                 muteSound: settings.muteScreenshotSound,
                 directory: settings.screenshotsDirectory
             )
-            flashController.flash()
+        }
+    }
+
+    private func takeScreenshot(flash: Bool = false, capture: () async throws -> ScreenshotCaptureResult) async {
+        guard !isCapturingScreenshot else { return }
+        isCapturingScreenshot = true
+        defer { isCapturingScreenshot = false }
+        screenshotThumbnail.dismiss()
+        do {
+            guard case .captured(let screenshot) = try await capture() else { return }
+            if flash { flashController.flash() }
+            guard settings.screenshotMarkupEnabled else { return }
+            screenshotThumbnail.show(screenshot) { [weak self] in
+                self?.openMarkup(screenshot)
+            }
+        } catch is CancellationError {
+            return
         } catch {
             showErrorAlert(
                 title: Localizer.text("Ошибка скриншота", "Screenshot Error"),
                 message: error.localizedDescription
             )
         }
+    }
+
+    private func openMarkup(_ screenshot: ScreenshotImage) {
+        let editor = ScreenshotMarkupWindow(screenshot: screenshot)
+        markupWindows.append(editor)
+        editor.window?.delegate = self
+        editor.showWindow(nil)
+        NSApp.activate()
+        editor.window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        markupWindows.removeAll { $0.window === window }
     }
 
     private func handleVideoToggleHotkey() async {

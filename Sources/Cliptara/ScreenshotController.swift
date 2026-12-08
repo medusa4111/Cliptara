@@ -1,19 +1,31 @@
 import AppKit
 import Foundation
+import ImageIO
 
 enum ScreenshotCaptureResult {
-    case copiedToClipboard
-    case saved(URL)
+    case captured(ScreenshotImage)
     case cancelled
+}
+
+struct ScreenshotImage {
+    let image: CGImage
+    let baseName: String
+    let directory: URL
 }
 
 enum ScreenshotControllerError: LocalizedError {
     case captureFailed(String)
+    case unreadableImage
+    case copyFailed
 
     var errorDescription: String? {
         switch self {
         case .captureFailed(let message):
             return message
+        case .unreadableImage:
+            return Localizer.text("Не удалось открыть снимок.", "Could not read the screenshot.")
+        case .copyFailed:
+            return Localizer.text("Не удалось скопировать снимок.", "Could not copy the screenshot.")
         }
     }
 }
@@ -27,37 +39,13 @@ final class ScreenshotController: @unchecked Sendable {
         muteSound: Bool,
         directory: URL
     ) async throws -> ScreenshotCaptureResult {
-        let build = try prepareArguments(
+        try await capture(
             action: action,
             format: format,
             interactive: true,
             muteSound: muteSound,
-            directory: directory
-        )
-
-        let result = try await runScreencapture(arguments: build.arguments)
-        if result.status == 0 {
-            if action == .copyAndSave, let destinationURL = build.destinationURL {
-                copyImageToClipboard(from: destinationURL)
-            }
-            if let destinationURL = build.destinationURL {
-                return .saved(destinationURL)
-            }
-            return .copiedToClipboard
-        }
-
-        let stderr = result.stderr.lowercased()
-        if stderr.contains("could not create image from rect") || stderr.contains("user canceled") || stderr.contains("cancel") {
-            if let destinationURL = build.destinationURL {
-                try? FileManager.default.removeItem(at: destinationURL)
-            }
-            return .cancelled
-        }
-
-        throw ScreenshotControllerError.captureFailed(
-            result.stderr.isEmpty
-                ? Localizer.text("Не удалось сделать скриншот области.", "Could not capture selected area screenshot.")
-                : result.stderr
+            directory: directory,
+            failure: Localizer.text("Не удалось сделать скриншот области.", "Could not capture selected area screenshot.")
         )
     }
 
@@ -67,34 +55,14 @@ final class ScreenshotController: @unchecked Sendable {
         muteSound: Bool,
         directory: URL
     ) async throws -> ScreenshotCaptureResult {
-        let build = try prepareArguments(
+        try await capture(
             action: action,
             format: format,
             interactive: false,
             muteSound: muteSound,
-            directory: directory
+            directory: directory,
+            failure: Localizer.text("Не удалось сделать скриншот экрана.", "Could not capture full-screen screenshot.")
         )
-
-        let result = try await runScreencapture(arguments: build.arguments)
-        guard result.status == 0 else {
-            if let destinationURL = build.destinationURL {
-                try? FileManager.default.removeItem(at: destinationURL)
-            }
-            throw ScreenshotControllerError.captureFailed(
-                result.stderr.isEmpty
-                    ? Localizer.text("Не удалось сделать скриншот экрана.", "Could not capture full-screen screenshot.")
-                    : result.stderr
-            )
-        }
-
-        if action == .copyAndSave, let destinationURL = build.destinationURL {
-            copyImageToClipboard(from: destinationURL)
-        }
-
-        if let destinationURL = build.destinationURL {
-            return .saved(destinationURL)
-        }
-        return .copiedToClipboard
     }
 
     func captureWindow(
@@ -104,35 +72,86 @@ final class ScreenshotController: @unchecked Sendable {
         muteSound: Bool,
         directory: URL
     ) async throws -> ScreenshotCaptureResult {
-        let build = try prepareArguments(
+        try await capture(
             action: action,
             format: format,
             interactive: false,
             additionalArguments: ["-l", String(windowID)],
             muteSound: muteSound,
-            directory: directory
+            directory: directory,
+            failure: Localizer.text("Не удалось сделать скриншот выбранного окна.", "Could not capture selected window.")
         )
+    }
 
-        let result = try await runScreencapture(arguments: build.arguments)
+    @MainActor
+    private func capture(
+        action: ScreenshotAction,
+        format: ScreenshotFileFormat,
+        interactive: Bool,
+        additionalArguments: [String] = [],
+        muteSound: Bool,
+        directory: URL,
+        failure: String
+    ) async throws -> ScreenshotCaptureResult {
+        let files = FileManager.default
+        let temp = files.temporaryDirectory.appendingPathComponent("cliptara-shot-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: temp) }
+
+        let outputFormat: ScreenshotFileFormat = action == .copyToClipboard ? .png : format
+        let output = temp.appendingPathComponent("capture").appendingPathExtension(outputFormat.fileExtension)
+        var arguments: [String] = []
+        if muteSound { arguments.append("-x") }
+        if interactive { arguments.append("-i") }
+        arguments += additionalArguments + ["-t", outputFormat.screencaptureFormat, output.path]
+
+        let result = try await runScreencapture(arguments: arguments)
+        let stderr = result.stderr.lowercased()
+        if interactive, stderr.contains("cancel") || stderr.contains("could not create image from rect")
+            || (result.status == 0 && !files.fileExists(atPath: output.path)) {
+            return .cancelled
+        }
         guard result.status == 0 else {
-            if let destinationURL = build.destinationURL {
-                try? FileManager.default.removeItem(at: destinationURL)
+            throw ScreenshotControllerError.captureFailed(result.stderr.isEmpty ? failure : result.stderr)
+        }
+
+        let data = try Data(contentsOf: output)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else {
+            throw ScreenshotControllerError.unreadableImage
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        var baseName = "Screenshot_\(formatter.string(from: Date()))"
+
+        if action != .copyToClipboard {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = try Self.saveNewFile(data, basename: baseName, extension: format.fileExtension, in: directory)
+            baseName = url.deletingPathExtension().lastPathComponent
+        }
+        if action != .saveToFiles {
+            let clipboardImage = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects([clipboardImage]) else { throw ScreenshotControllerError.copyFailed }
+        }
+
+        return .captured(ScreenshotImage(image: image, baseName: baseName, directory: directory))
+    }
+
+    static func saveNewFile(_ data: Data, basename: String, extension fileExtension: String, in directory: URL) throws -> URL {
+        var index = 0
+        while true {
+            let name = index == 0 ? basename : "\(basename)_\(index + 1)"
+            let url = directory.appendingPathComponent(name).appendingPathExtension(fileExtension)
+            do {
+                try data.write(to: url, options: .withoutOverwriting)
+                return url
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                index += 1
             }
-            throw ScreenshotControllerError.captureFailed(
-                result.stderr.isEmpty
-                    ? Localizer.text("Не удалось сделать скриншот выбранного окна.", "Could not capture selected window.")
-                    : result.stderr
-            )
         }
-
-        if action == .copyAndSave, let destinationURL = build.destinationURL {
-            copyImageToClipboard(from: destinationURL)
-        }
-
-        if let destinationURL = build.destinationURL {
-            return .saved(destinationURL)
-        }
-        return .copiedToClipboard
     }
 
     private func runScreencapture(arguments: [String]) async throws -> (status: Int32, stderr: String) {
@@ -160,54 +179,4 @@ final class ScreenshotController: @unchecked Sendable {
         }
     }
 
-    private func prepareArguments(
-        action: ScreenshotAction,
-        format: ScreenshotFileFormat,
-        interactive: Bool,
-        additionalArguments: [String] = [],
-        muteSound: Bool,
-        directory: URL
-    ) throws -> (arguments: [String], destinationURL: URL?) {
-        var arguments: [String] = []
-        if muteSound {
-            arguments.append("-x")
-        }
-        if interactive {
-            arguments.append("-i")
-        }
-        arguments.append(contentsOf: additionalArguments)
-
-        switch action {
-        case .copyToClipboard:
-            arguments.append("-c")
-            return (arguments, nil)
-        case .saveToFiles:
-            fallthrough
-        case .copyAndSave:
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let destinationURL = makeScreenshotURL(directory: directory, format: format)
-            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                try? FileManager.default.removeItem(at: destinationURL)
-            }
-            arguments += ["-t", format.screencaptureFormat]
-            arguments.append(destinationURL.path)
-            return (arguments, destinationURL)
-        }
-    }
-
-    private func copyImageToClipboard(from url: URL) {
-        guard let image = NSImage(contentsOf: url) else {
-            return
-        }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.writeObjects([image])
-    }
-
-    private func makeScreenshotURL(directory: URL, format: ScreenshotFileFormat) -> URL {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let filename = "Screenshot_\(formatter.string(from: Date())).\(format.fileExtension)"
-        return directory.appendingPathComponent(filename, isDirectory: false)
-    }
 }
