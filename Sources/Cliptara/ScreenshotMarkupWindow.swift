@@ -26,6 +26,7 @@ final class ScreenshotMarkupWindow: NSWindowController {
         window.isReleasedWhenClosed = false
         window.title = Localizer.text("Разметка скриншота", "Screenshot Markup")
         window.contentMinSize = NSSize(width: 520, height: 320)
+        window.collectionBehavior = .moveToActiveSpace
 
         let allTools = MarkupTool.allCases
         let tools = NSSegmentedControl(labels: allTools.map(\.title), trackingMode: .selectOne,
@@ -180,6 +181,22 @@ final class ScreenshotMarkupWindow: NSWindowController {
 
     required init?(coder: NSCoder) { nil }
 
+    func present(on screen: NSScreen?) {
+        guard let window else { return }
+        if let screen {
+            let available = screen.visibleFrame
+            let minimum = window.minSize
+            let width = min(window.frame.width, max(available.width, minimum.width))
+            let height = min(window.frame.height, max(available.height, minimum.height))
+            let frame = NSRect(x: available.midX - width / 2, y: available.midY - height / 2,
+                               width: width, height: height)
+            window.setFrame(window.constrainFrameRect(frame, to: screen), display: false)
+        }
+        NSApp.activate()
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+    }
+
     private static func iconButton(_ symbolName: String, title: String) -> NSButton {
         let button = NSButton(title: title, target: nil, action: nil)
         if let icon = NSImage(systemSymbolName: symbolName, accessibilityDescription: title) {
@@ -296,9 +313,9 @@ final class ScreenshotMarkupWindow: NSWindowController {
 final class ScreenshotThumbnail: NSObject {
     private var panel: NSPanel?
     private var dismissal: Task<Void, Never>?
-    private var onOpen: (() -> Void)?
+    private var onOpen: ((NSScreen?) -> Void)?
 
-    func show(_ screenshot: ScreenshotImage, onOpen: @escaping () -> Void) {
+    func show(_ screenshot: ScreenshotImage, onOpen: @escaping (NSScreen?) -> Void) {
         dismiss()
         let pointer = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
@@ -306,9 +323,9 @@ final class ScreenshotThumbnail: NSObject {
         let rect = NSRect(x: usable.maxX - 212, y: usable.minY + 16, width: 196, height: 140)
         let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        panel.level = .floating
+        panel.level = .statusBar
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+        panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient]
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -353,8 +370,9 @@ final class ScreenshotThumbnail: NSObject {
 
     @objc private func open() {
         let action = onOpen
+        let screen = panel?.screen
         dismiss()
-        action?()
+        action?(screen)
     }
 }
 

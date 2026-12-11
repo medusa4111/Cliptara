@@ -410,8 +410,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             guard case .captured(let screenshot) = try await capture() else { return }
             if flash { flashController.flash() }
             guard settings.screenshotMarkupEnabled else { return }
-            screenshotThumbnail.show(screenshot) { [weak self] in
-                self?.openMarkup(screenshot)
+            screenshotThumbnail.show(screenshot) { [weak self] screen in
+                self?.openMarkup(screenshot, on: screen)
             }
         } catch is CancellationError {
             return
@@ -423,13 +423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    private func openMarkup(_ screenshot: ScreenshotImage) {
+    private func openMarkup(_ screenshot: ScreenshotImage, on screen: NSScreen?) {
         let editor = ScreenshotMarkupWindow(screenshot: screenshot)
         markupWindows.append(editor)
         editor.window?.delegate = self
-        editor.showWindow(nil)
-        NSApp.activate()
-        editor.window?.makeKeyAndOrderFront(nil)
+        editor.present(on: screen)
     }
 
     func windowWillClose(_ notification: Notification) {
